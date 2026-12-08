@@ -118,15 +118,20 @@ local function ReadMana()
     return Read(cur, max, Fraction(UnitPowerPercent, 0, false) or BarFraction("mp", cur, max))
 end
 
+local knownMana -- last definite answer, kept while combat hides it
 local function HasMana()
     local ok, t = pcall(UnitPowerType, "player")
-    if ok and Num(t) and t == 0 then return true end
-    -- druid in a form: modern client can still read mana
-    if UnitPower then
-        local _, max = ReadMana()
-        return max ~= nil and max > 0
+    if ok and Num(t) then
+        if t == 0 then knownMana = true; return true end
+        -- druid in a form: modern client can still read mana
+        if UnitPower then
+            local _, max = ReadMana()
+            if max ~= nil then knownMana = max > 0; return knownMana end
+        else
+            knownMana = false; return false
+        end
     end
-    return false
+    return knownMana or false
 end
 
 local function Sample(tr, cur, max, now)
@@ -272,46 +277,96 @@ local function UpdateRow(row, tr, cur, max, percentOnly, now)
     return false
 end
 
+-- Last readable values, for when combat hides them.
+local cache = {}
+
+local function InCombat()
+    if InCombatLockdown and InCombatLockdown() then return true end
+    local ok, v = pcall(UnitAffectingCombat, "player")
+    return ok and v == true
+end
+
+local function Suffix()
+    return (db.per == 1) and "/s" or ("/" .. db.per .. "s")
+end
+
+local function ManaFromStat(now)
+    local ok, base, casting = false, nil, nil
+    if GetManaRegen then ok, base, casting = pcall(GetManaRegen) end
+    local live = ok and Num(base)
+    if live then
+        cache.base = base
+        if Num(casting) then cache.casting = casting end
+    end
+    local mpMax = UnitPowerMax and UnitPowerMax("player", 0)
+    if Num(mpMax) and mpMax > 0 then cache.mpMax = mpMax end
+
+    if not live then
+        -- raw mode can still show the live (hidden) number: the client
+        -- formats secret values itself, the addon just can't do math on them
+        if db.mode == "raw" and ok and base ~= nil and mpRow.text.SetFormattedText and db.per == 1 then
+            if pcall(mpRow.text.SetFormattedText, mpRow.text, "+%.1f/s", base) then return true end
+        end
+        if not cache.base then return false end
+        base, casting = cache.base, cache.casting
+    end
+
+    local rate = base
+    -- five-second rule: after a cast only the casting regen applies
+    if lastCast and now - lastCast < 5 and casting then rate = casting end
+    local v = rate * db.per
+    local txt
+    if cache.mpMax and db.mode == "percent" then
+        txt = string.format("+%.2f%%%s", v / cache.mpMax * 100, Suffix())
+    else
+        txt = string.format("+%.1f%s", v, Suffix())
+    end
+    if live then
+        -- baseline for the gold highlight
+        local tr = trackers.mp
+        if rate > 0 then
+            if not tr.base then tr.base = rate
+            else
+                local k = (now - (tr.baseT or now)) / 60
+                if k > 1 then k = 1 end
+                tr.base = tr.base + (rate - tr.base) * k
+            end
+        end
+        tr.baseT = now
+        if Boosted(tr, rate) then txt = "|cffffd100" .. txt .. "|r" end
+    else
+        -- last value seen out of combat, greyed with a *
+        txt = "|cffaaaaaa" .. txt .. "*|r"
+    end
+    mpRow.text:SetText(txt)
+    return true
+end
+
 local function Update()
     local now = GetTime()
+    -- keep the mana regen stat fresh while it is readable
+    if GetManaRegen then
+        local ok, base, casting = pcall(GetManaRegen)
+        if ok and Num(base) then
+            cache.base = base
+            if Num(casting) then cache.casting = casting end
+        end
+    end
+    local mpMax = UnitPowerMax and UnitPowerMax("player", 0)
+    if Num(mpMax) and mpMax > 0 then cache.mpMax = mpMax end
     local cur, max, po = ReadHealth()
     if not UpdateRow(hpRow, trackers.hp, cur, max, po, now) then
-        hpRow.text:SetText("|cff888888?|r")
+        if InCombat() then
+            -- health does not regenerate in combat anyway
+            hpRow.text:SetText("|cff888888combat|r")
+        else
+            hpRow.text:SetText("|cff888888?|r")
+        end
     end
     if HasMana() then
         cur, max, po = ReadMana()
         if not UpdateRow(mpRow, trackers.mp, cur, max, po, now) then
-            -- last resort: the client's own mana regen stat (per second)
-            local ok, base, casting = false, nil, nil
-            if GetManaRegen then ok, base, casting = pcall(GetManaRegen) end
-            if ok and Num(base) then
-                local rate = base
-                -- five-second rule: after a cast only the casting regen applies
-                if lastCast and now - lastCast < 5 and Num(casting) then rate = casting end
-                local mpMax = UnitPowerMax and UnitPowerMax("player", 0)
-                if not Num(mpMax) or mpMax <= 0 then mpMax = nil end
-                local v = rate * db.per
-                local suffix = (db.per == 1) and "/s" or ("/" .. db.per .. "s")
-                local txt
-                if mpMax and db.mode == "percent" then
-                    txt = string.format("+%.2f%%%s", v / mpMax * 100, suffix)
-                else
-                    txt = string.format("+%.1f%s", v, suffix)
-                end
-                -- baseline for the gold highlight
-                local tr = trackers.mp
-                if rate > 0 then
-                    if not tr.base then tr.base = rate
-                    else
-                        local k = (now - (tr.baseT or now)) / 60
-                        if k > 1 then k = 1 end
-                        tr.base = tr.base + (rate - tr.base) * k
-                    end
-                end
-                tr.baseT = now
-                if Boosted(tr, rate) then txt = "|cffffd100" .. txt .. "|r" end
-                mpRow.text:SetText(txt)
-            else
+            if not ManaFromStat(now) then
                 mpRow.text:SetText("|cff888888?|r")
             end
         end
@@ -472,6 +527,7 @@ local function Slash(msg)
         show("UnitPowerType", UnitPowerType, "player")
         show("GetManaRegen", GetManaRegen)
         show("UnitStat spirit", UnitStat, "player", 5)
+        Print("in combat: " .. tostring(InCombat()))
         Print("CurveConstants.ScaleTo100: " .. tostring(curve))
         Print("bar hp: " .. tostring(BarFraction("hp", UnitHealth("player"), UnitHealthMax("player"))))
         Print("bar mp: " .. tostring(BarFraction("mp", UnitPower and UnitPower("player", 0), UnitPowerMax and UnitPowerMax("player", 0))))
