@@ -27,7 +27,10 @@ Copy the `RegenShow` folder into `World of Warcraft/_forever_/Interface/AddOns/`
 | `/regen bg` | Turn the background on or off |
 | `/regen show` / `hide` | Show or hide the display |
 | `/regen reset` | Restore default position and settings |
+| `/regen debug` | Print which health/mana values the game lets the addon read |
 
 ## How it works
 
 It reads your health and mana every 0.1s, adds up every increase over the last few seconds (the window), and divides by that time. Damage and mana spending are ignored, but heals and potions you receive also count as regen while they are inside the window.
+
+On WoW Forever the game hides exact health (and sometimes mana) numbers from addons. When that happens RegenShow reads the health/mana **percent** instead, so that row shows % per second even in raw mode. If a row still shows `?`, run `/regen debug` and share the output.

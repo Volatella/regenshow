@@ -39,19 +39,61 @@ local function IsSecret(v)
     return issecretvalue and issecretvalue(v)
 end
 
-local function PlayerMana()
-    if UnitPower then return UnitPower("player", 0), UnitPowerMax("player", 0) end
-    return UnitMana("player"), UnitManaMax("player")
+local function Num(v)
+    -- usable number: present, numeric and not secret
+    return type(v) == "number" and not IsSecret(v)
+end
+
+-- Percent APIs (Forever/modern) stay readable when raw values are secret.
+local function Fraction(fn, a, b)
+    if not fn then return nil end
+    local curve = CurveConstants and CurveConstants.ScaleTo100
+    local ok, v
+    if curve then
+        if b ~= nil then ok, v = pcall(fn, "player", a, b, curve)
+        else ok, v = pcall(fn, "player", a, curve) end
+        if ok and Num(v) then return v / 100 end
+    end
+    if b ~= nil then ok, v = pcall(fn, "player", a) else ok, v = pcall(fn, "player") end
+    if ok and Num(v) then
+        if v > 1.0001 then v = v / 100 end
+        return v
+    end
+    return nil
+end
+
+-- Returns cur, max, percentOnly. cur/max are always safe to do math on.
+-- percentOnly means max is unknown and the values are in percent (0-100).
+local function Read(cur, max, frac)
+    if Num(cur) and Num(max) then return cur, max, false end
+    if frac then
+        if Num(max) and max > 0 then return frac * max, max, false end
+        return frac * 100, 100, true
+    end
+    return nil
+end
+
+local function ReadHealth()
+    local cur, max = UnitHealth("player"), UnitHealthMax("player")
+    if Num(cur) and Num(max) then return cur, max, false end
+    return Read(cur, max, Fraction(UnitHealthPercent, false))
+end
+
+local function ReadMana()
+    local cur, max
+    if UnitPower then cur, max = UnitPower("player", 0), UnitPowerMax("player", 0)
+    else cur, max = UnitMana("player"), UnitManaMax("player") end
+    if Num(cur) and Num(max) then return cur, max, false end
+    return Read(cur, max, Fraction(UnitPowerPercent, 0, false))
 end
 
 local function HasMana()
-    local t = UnitPowerType("player")
-    if t == 0 then return true end
+    local ok, t = pcall(UnitPowerType, "player")
+    if ok and Num(t) and t == 0 then return true end
     -- druid in a form: modern client can still read mana
     if UnitPower then
-        local _, max = PlayerMana()
-        if IsSecret(max) then return false end
-        return max and max > 0
+        local _, max = ReadMana()
+        return max ~= nil and max > 0
     end
     return false
 end
@@ -85,11 +127,11 @@ end
 ------------------------------------------------------------------------
 -- Display
 ------------------------------------------------------------------------
-local function Fmt(rate, max, cur)
+local function Fmt(rate, max, cur, percentOnly)
     if cur >= max then return "|cff888888full|r" end
     local v = rate * db.per
     local suffix = (db.per == 1) and "/s" or ("/" .. db.per .. "s")
-    if db.mode == "percent" then
+    if db.mode == "percent" or percentOnly then
         local p = 0
         if max > 0 then p = v / max * 100 end
         return string.format("+%.2f%%%s", p, suffix)
@@ -154,22 +196,33 @@ local function Layout()
     end
 end
 
+local function UpdateRow(row, tr, cur, max, percentOnly, now)
+    if cur and max and max > 0 then
+        local r = Sample(tr, cur, max, now)
+        row.text:SetText(Fmt(r, max, cur, percentOnly))
+        return true
+    end
+    return false
+end
+
 local function Update()
     local now = GetTime()
-    local hp, hpMax = UnitHealth("player"), UnitHealthMax("player")
-    if IsSecret(hp) or IsSecret(hpMax) then
+    local cur, max, po = ReadHealth()
+    if not UpdateRow(hpRow, trackers.hp, cur, max, po, now) then
         hpRow.text:SetText("|cff888888?|r")
-    elseif hpMax and hpMax > 0 then
-        local r = Sample(trackers.hp, hp, hpMax, now)
-        hpRow.text:SetText(Fmt(r, hpMax, hp))
     end
     if HasMana() then
-        local mp, mpMax = PlayerMana()
-        if IsSecret(mp) or IsSecret(mpMax) then
-            mpRow.text:SetText("|cff888888?|r")
-        elseif mpMax and mpMax > 0 then
-            local r = Sample(trackers.mp, mp, mpMax, now)
-            mpRow.text:SetText(Fmt(r, mpMax, mp))
+        cur, max, po = ReadMana()
+        if not UpdateRow(mpRow, trackers.mp, cur, max, po, now) then
+            -- last resort: the client's own mana regen stat
+            local ok, base = false, nil
+            if GetManaRegen then ok, base = pcall(GetManaRegen) end
+            if ok and Num(base) then
+                local v = base * db.per
+                mpRow.text:SetText(string.format("~%.1f/%ss", v, db.per))
+            else
+                mpRow.text:SetText("|cff888888?|r")
+            end
         end
     end
 end
@@ -273,6 +326,7 @@ local function Help()
     Print("  /regen bg             - toggle background")
     Print("  /regen show | hide    - show / hide the display")
     Print("  /regen reset          - reset position and settings")
+    Print("  /regen debug          - print what the game lets the addon read")
 end
 
 local function Slash(msg)
@@ -300,6 +354,24 @@ local function Slash(msg)
         db.showMP = not db.showMP; Print("mana row " .. (db.showMP and "on" or "off"))
     elseif cmd == "bg" then
         db.showBg = not db.showBg
+    elseif cmd == "debug" then
+        local function show(label, fn, a, b, c)
+            if not fn then Print(label .. ": missing"); return end
+            local ok, v = pcall(fn, a, b, c)
+            if not ok then Print(label .. ": error"); return end
+            if IsSecret(v) then Print(label .. ": secret"); return end
+            Print(label .. ": " .. tostring(v))
+        end
+        show("UnitHealth", UnitHealth, "player")
+        show("UnitHealthMax", UnitHealthMax, "player")
+        show("UnitHealthPercent", UnitHealthPercent, "player")
+        show("UnitPower", UnitPower, "player", 0)
+        show("UnitPowerMax", UnitPowerMax, "player", 0)
+        show("UnitPowerPercent", UnitPowerPercent, "player", 0)
+        show("UnitPowerType", UnitPowerType, "player")
+        show("GetManaRegen", GetManaRegen)
+        Print("CurveConstants.ScaleTo100: " .. tostring(CurveConstants and CurveConstants.ScaleTo100))
+        return
     elseif cmd == "show" then
         frame:Show()
     elseif cmd == "hide" then
