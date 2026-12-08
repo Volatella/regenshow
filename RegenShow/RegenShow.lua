@@ -25,6 +25,7 @@ local defaults = {
 
 local db
 local frame, hpRow, mpRow
+local lastCast -- GetTime() of the player's last successful spell cast
 
 ------------------------------------------------------------------------
 -- Rate tracking
@@ -64,6 +65,34 @@ local function Fraction(fn, a, b)
     return nil
 end
 
+-- Last resort for secret values: a status bar accepts them, and the width of
+-- its fill shows the fraction. Off-screen and invisible.
+local BAR_W = 10000
+local bars = {}
+local function BarFraction(key, cur, max)
+    if cur == nil or max == nil then return nil end
+    local bar = bars[key]
+    if not bar then
+        bar = CreateFrame("StatusBar", nil, UIParent)
+        bar:SetWidth(BAR_W)
+        bar:SetHeight(1)
+        bar:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 0, -50)
+        bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+        bar:SetAlpha(0)
+        bars[key] = bar
+    end
+    if not pcall(bar.SetMinMaxValues, bar, 0, max) then return nil end
+    if not pcall(bar.SetValue, bar, cur) then return nil end
+    local tex = bar:GetStatusBarTexture()
+    if not tex then return nil end
+    local ok, w = pcall(tex.GetWidth, tex)
+    if ok and Num(w) and w > 0 then
+        if w > BAR_W then w = BAR_W end
+        return w / BAR_W
+    end
+    return nil
+end
+
 -- Returns cur, max, percentOnly. cur/max are always safe to do math on.
 -- percentOnly means max is unknown and the values are in percent (0-100).
 local function Read(cur, max, frac)
@@ -78,7 +107,7 @@ end
 local function ReadHealth()
     local cur, max = UnitHealth("player"), UnitHealthMax("player")
     if Num(cur) and Num(max) then return cur, max, false end
-    return Read(cur, max, Fraction(UnitHealthPercent, false))
+    return Read(cur, max, Fraction(UnitHealthPercent, false) or BarFraction("hp", cur, max))
 end
 
 local function ReadMana()
@@ -86,7 +115,7 @@ local function ReadMana()
     if UnitPower then cur, max = UnitPower("player", 0), UnitPowerMax("player", 0)
     else cur, max = UnitMana("player"), UnitManaMax("player") end
     if Num(cur) and Num(max) then return cur, max, false end
-    return Read(cur, max, Fraction(UnitPowerPercent, 0, false))
+    return Read(cur, max, Fraction(UnitPowerPercent, 0, false) or BarFraction("mp", cur, max))
 end
 
 local function HasMana()
@@ -252,12 +281,36 @@ local function Update()
     if HasMana() then
         cur, max, po = ReadMana()
         if not UpdateRow(mpRow, trackers.mp, cur, max, po, now) then
-            -- last resort: the client's own mana regen stat
-            local ok, base = false, nil
-            if GetManaRegen then ok, base = pcall(GetManaRegen) end
+            -- last resort: the client's own mana regen stat (per second)
+            local ok, base, casting = false, nil, nil
+            if GetManaRegen then ok, base, casting = pcall(GetManaRegen) end
             if ok and Num(base) then
-                local v = base * db.per
-                mpRow.text:SetText(string.format("~%.1f/%ss", v, db.per))
+                local rate = base
+                -- five-second rule: after a cast only the casting regen applies
+                if lastCast and now - lastCast < 5 and Num(casting) then rate = casting end
+                local mpMax = UnitPowerMax and UnitPowerMax("player", 0)
+                if not Num(mpMax) or mpMax <= 0 then mpMax = nil end
+                local v = rate * db.per
+                local suffix = (db.per == 1) and "/s" or ("/" .. db.per .. "s")
+                local txt
+                if mpMax and db.mode == "percent" then
+                    txt = string.format("+%.2f%%%s", v / mpMax * 100, suffix)
+                else
+                    txt = string.format("+%.1f%s", v, suffix)
+                end
+                -- baseline for the gold highlight
+                local tr = trackers.mp
+                if rate > 0 then
+                    if not tr.base then tr.base = rate
+                    else
+                        local k = (now - (tr.baseT or now)) / 60
+                        if k > 1 then k = 1 end
+                        tr.base = tr.base + (rate - tr.base) * k
+                    end
+                end
+                tr.baseT = now
+                if Boosted(tr, rate) then txt = "|cffffd100" .. txt .. "|r" end
+                mpRow.text:SetText(txt)
             else
                 mpRow.text:SetText("|cff888888?|r")
             end
@@ -396,22 +449,32 @@ local function Slash(msg)
     elseif cmd == "bg" then
         db.showBg = not db.showBg
     elseif cmd == "debug" then
-        local function show(label, fn, a, b, c)
-            if not fn then Print(label .. ": missing"); return end
-            local ok, v = pcall(fn, a, b, c)
-            if not ok then Print(label .. ": error"); return end
-            if IsSecret(v) then Print(label .. ": secret"); return end
-            Print(label .. ": " .. tostring(v))
+        local function desc(ok, v)
+            if not ok then return "error: " .. tostring(v) end
+            if IsSecret(v) then return "secret" end
+            return tostring(v)
         end
+        local function show(label, fn, a, b, c, d)
+            if not fn then Print(label .. ": missing"); return end
+            Print(label .. ": " .. desc(pcall(fn, a, b, c, d)))
+        end
+        local curve = CurveConstants and CurveConstants.ScaleTo100
+        Print("version " .. tostring(GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version")
+            or (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))))
         show("UnitHealth", UnitHealth, "player")
         show("UnitHealthMax", UnitHealthMax, "player")
-        show("UnitHealthPercent", UnitHealthPercent, "player")
+        show("UnitHealthPercent()", UnitHealthPercent, "player")
+        show("UnitHealthPercent(false,curve)", UnitHealthPercent, "player", false, curve)
         show("UnitPower", UnitPower, "player", 0)
         show("UnitPowerMax", UnitPowerMax, "player", 0)
-        show("UnitPowerPercent", UnitPowerPercent, "player", 0)
+        show("UnitPowerPercent()", UnitPowerPercent, "player", 0)
+        show("UnitPowerPercent(false,curve)", UnitPowerPercent, "player", 0, false, curve)
         show("UnitPowerType", UnitPowerType, "player")
         show("GetManaRegen", GetManaRegen)
-        Print("CurveConstants.ScaleTo100: " .. tostring(CurveConstants and CurveConstants.ScaleTo100))
+        show("UnitStat spirit", UnitStat, "player", 5)
+        Print("CurveConstants.ScaleTo100: " .. tostring(curve))
+        Print("bar hp: " .. tostring(BarFraction("hp", UnitHealth("player"), UnitHealthMax("player"))))
+        Print("bar mp: " .. tostring(BarFraction("mp", UnitPower and UnitPower("player", 0), UnitPowerMax and UnitPowerMax("player", 0))))
         return
     elseif cmd == "show" then
         frame:Show()
@@ -436,6 +499,11 @@ loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_ENTERING_WORLD")
 loader:RegisterEvent("UNIT_DISPLAYPOWER")
 loader:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+if loader.RegisterUnitEvent then
+    loader:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+else
+    loader:RegisterEvent("SPELLCAST_STOP") -- 1.12 name
+end
 loader:SetScript("OnEvent", function(self, e, a1)
     e = e or event
     a1 = a1 or arg1
@@ -458,6 +526,8 @@ loader:SetScript("OnEvent", function(self, e, a1)
         SLASH_REGENSHOW1 = "/regen"
         SLASH_REGENSHOW2 = "/regenshow"
         SlashCmdList["REGENSHOW"] = Slash
+    elseif e == "UNIT_SPELLCAST_SUCCEEDED" or e == "SPELLCAST_STOP" then
+        lastCast = GetTime()
     elseif frame then
         if e == "PLAYER_ENTERING_WORLD" then
             trackers.hp = NewTracker()

@@ -38,4 +38,4 @@ When regen stops (for example the five-second rule after a cast), the number fad
 
 **Gold text** means regen is at least 35% above your normal rate over roughly the last minute. That is usually a proc like Spirit Tap after a kill. Turn it off with `/regen boost`.
 
-On WoW Forever the game hides exact health (and sometimes mana) numbers from addons. When that happens RegenShow reads the health/mana **percent** instead, so that row shows % per second even in raw mode. If a row still shows `?`, run `/regen debug` and share the output.
+On WoW Forever the game hides exact health and mana numbers from addons. RegenShow then tries, in order: the game's health/mana percent functions; an invisible off-screen bar that the hidden value is fed into, reading how full it is; and for mana, the game's own mana regen stat (`GetManaRegen`, using the casting rate for 5 seconds after a cast). If a row still shows `?`, run `/regen debug` and share the output.
