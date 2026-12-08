@@ -12,7 +12,8 @@ local POLL = 0.1 -- seconds between samples
 local defaults = {
     mode = "percent",   -- "percent" (of max) or "raw" points
     per = 1,            -- show rate per N seconds (1 = per sec, 2 = per tick, 5 = per 5)
-    window = 10,        -- seconds of history to average over
+    window = 6,         -- seconds of history to average over (3 regen ticks)
+    boost = true,       -- turn the text gold when regen is well above normal
     scale = 1.0,
     iconSize = 18,
     locked = false,
@@ -29,7 +30,8 @@ local frame, hpRow, mpRow
 -- Rate tracking
 ------------------------------------------------------------------------
 local function NewTracker()
-    return { last = nil, gains = {}, start = GetTime() }
+    -- base: slow running average of the rate, to spot procs like Spirit Tap
+    return { last = nil, gains = {}, start = GetTime(), base = nil, baseT = nil }
 end
 
 local trackers = { hp = NewTracker(), mp = NewTracker() }
@@ -118,10 +120,44 @@ local function Sample(tr, cur, max, now)
         end
     end
     tr.gains = keep
-    local span = now - tr.start
-    if span > db.window then span = db.window end
-    if span < 2 then span = 2 end -- regen ticks every 2s
-    return sum / span
+    local n = 0
+    for _ in ipairs(keep) do n = n + 1 end
+
+    -- Measure between gains rather than over a fixed window, so the number
+    -- does not wobble depending on whether 2 or 3 ticks fit in the window.
+    local rate
+    if n >= 2 then
+        local first, lastT = keep[1].t, keep[n].t
+        local interval = (lastT - first) / (n - 1)
+        if interval < 1 then interval = 1 end
+        rate = (sum - keep[1].v) / (n - 1) / interval
+        -- regen stopped (e.g. five-second rule): fade out instead of freezing
+        local quiet = now - lastT
+        if quiet > interval * 1.5 then rate = rate * interval / quiet end
+    elseif n == 1 then
+        local quiet = now - keep[1].t
+        if quiet < 2 then quiet = 2 end -- regen ticks every 2s
+        rate = keep[1].v / quiet
+    else
+        rate = 0
+    end
+
+    -- update the slow baseline (about a 60s memory) while actually regenerating
+    if rate > 0 and now - tr.start >= db.window then
+        if not tr.base then
+            tr.base = rate
+        else
+            local k = (now - (tr.baseT or now)) / 60
+            if k > 1 then k = 1 end
+            tr.base = tr.base + (rate - tr.base) * k
+        end
+    end
+    tr.baseT = now
+    return rate
+end
+
+local function Boosted(tr, rate)
+    return db.boost and tr.base and tr.base > 0 and rate > tr.base * 1.35
 end
 
 ------------------------------------------------------------------------
@@ -199,7 +235,9 @@ end
 local function UpdateRow(row, tr, cur, max, percentOnly, now)
     if cur and max and max > 0 then
         local r = Sample(tr, cur, max, now)
-        row.text:SetText(Fmt(r, max, cur, percentOnly))
+        local txt = Fmt(r, max, cur, percentOnly)
+        if cur < max and Boosted(tr, r) then txt = "|cffffd100" .. txt .. "|r" end
+        row.text:SetText(txt)
         return true
     end
     return false
@@ -324,6 +362,7 @@ local function Help()
     Print("  /regen window <2-60>  - seconds to average over")
     Print("  /regen hp | mp        - toggle health / mana row")
     Print("  /regen bg             - toggle background")
+    Print("  /regen boost          - toggle gold text when regen is boosted")
     Print("  /regen show | hide    - show / hide the display")
     Print("  /regen reset          - reset position and settings")
     Print("  /regen debug          - print what the game lets the addon read")
@@ -352,6 +391,8 @@ local function Slash(msg)
         db.showHP = not db.showHP; Print("health row " .. (db.showHP and "on" or "off"))
     elseif cmd == "mp" then
         db.showMP = not db.showMP; Print("mana row " .. (db.showMP and "on" or "off"))
+    elseif cmd == "boost" then
+        db.boost = not db.boost; Print("gold highlight on high regen " .. (db.boost and "on" or "off"))
     elseif cmd == "bg" then
         db.showBg = not db.showBg
     elseif cmd == "debug" then
@@ -405,6 +446,10 @@ loader:SetScript("OnEvent", function(self, e, a1)
             if db[k] == nil then db[k] = v end
         end
         -- 1.3.0: percent of max became the default; switch existing installs once
+        if not db.window6 then
+            if db.window == 10 then db.window = 6 end
+            db.window6 = true
+        end
         if not db.percentDefault then
             db.mode = "percent"
             db.percentDefault = true

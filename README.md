@@ -22,15 +22,20 @@ Copy the `RegenShow` folder into `World of Warcraft/_forever_/Interface/AddOns/`
 | `/regen per 1\|2\|5` | Rate per second, per 2s regen tick, or per 5s (like "mp5") |
 | `/regen scale 0.3-4` | Overall size |
 | `/regen icon 8-64` | Icon size in pixels |
-| `/regen window 2-60` | How many seconds to average over (default 10) |
+| `/regen window 2-60` | How many seconds of ticks to look at (default 6) |
 | `/regen hp` / `mp` | Turn the health or mana row on or off |
 | `/regen bg` | Turn the background on or off |
+| `/regen boost` | Turn the gold highlight for boosted regen on or off |
 | `/regen show` / `hide` | Show or hide the display |
 | `/regen reset` | Restore default position and settings |
 | `/regen debug` | Print which health/mana values the game lets the addon read |
 
 ## How it works
 
-It reads your health and mana every 0.1s, adds up every increase over the last few seconds (the window), and divides by that time. Damage and mana spending are ignored, but heals and potions you receive also count as regen while they are inside the window.
+It reads your health and mana every 0.1s and records every increase. The rate is the gain per regen tick divided by the time between ticks, over the last few seconds, so it settles on a steady number instead of wobbling. Because it measures what you actually gain, every regen effect is included automatically: Spirit, Spirit Tap (including its regen while casting), talents, buffs, food and drink. Damage and mana spent are ignored. Heals and potions you receive also count while they are inside the window.
+
+When regen stops (for example the five-second rule after a cast), the number fades to 0, and it comes back at the next tick.
+
+**Gold text** means regen is at least 35% above your normal rate over roughly the last minute. That is usually a proc like Spirit Tap after a kill. Turn it off with `/regen boost`.
 
 On WoW Forever the game hides exact health (and sometimes mana) numbers from addons. When that happens RegenShow reads the health/mana **percent** instead, so that row shows % per second even in raw mode. If a row still shows `?`, run `/regen debug` and share the output.
