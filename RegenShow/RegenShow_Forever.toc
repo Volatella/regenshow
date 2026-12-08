@@ -1,7 +1,7 @@
-## Interface: 11507
+## Interface: 16001
 ## Title: RegenShow
 ## Notes: Shows your current health and mana regeneration rate in a small movable display.
 ## Author: RegenShow
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: RegenShowDB
 RegenShow.lua

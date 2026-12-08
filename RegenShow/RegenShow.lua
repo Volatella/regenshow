@@ -34,6 +34,11 @@ end
 
 local trackers = { hp = NewTracker(), mp = NewTracker() }
 
+-- WoW Forever can hand addons "secret" values that error on math/compare.
+local function IsSecret(v)
+    return issecretvalue and issecretvalue(v)
+end
+
 local function PlayerMana()
     if UnitPower then return UnitPower("player", 0), UnitPowerMax("player", 0) end
     return UnitMana("player"), UnitManaMax("player")
@@ -45,6 +50,7 @@ local function HasMana()
     -- druid in a form: modern client can still read mana
     if UnitPower then
         local _, max = PlayerMana()
+        if IsSecret(max) then return false end
         return max and max > 0
     end
     return false
@@ -151,13 +157,17 @@ end
 local function Update()
     local now = GetTime()
     local hp, hpMax = UnitHealth("player"), UnitHealthMax("player")
-    if hpMax and hpMax > 0 then
+    if IsSecret(hp) or IsSecret(hpMax) then
+        hpRow.text:SetText("|cff888888?|r")
+    elseif hpMax and hpMax > 0 then
         local r = Sample(trackers.hp, hp, hpMax, now)
         hpRow.text:SetText(Fmt(r, hpMax, hp))
     end
     if HasMana() then
         local mp, mpMax = PlayerMana()
-        if mpMax and mpMax > 0 then
+        if IsSecret(mp) or IsSecret(mpMax) then
+            mpRow.text:SetText("|cff888888?|r")
+        elseif mpMax and mpMax > 0 then
             local r = Sample(trackers.mp, mp, mpMax, now)
             mpRow.text:SetText(Fmt(r, mpMax, mp))
         end

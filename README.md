@@ -2,11 +2,11 @@
 
 A small World of Warcraft addon that shows how fast your **health** and **mana** are regenerating right now, as raw points or as a percent of your max. It sits in a small frame with icons that you can drag anywhere on screen.
 
-Works on the original 1.12 client (`RegenShow.toc`) and on the modern Classic Era client (`RegenShow_Vanilla.toc`).
+Built for **WoW Forever** (interface 16001, `RegenShow_Forever.toc`); the plain `RegenShow.toc` also lists Classic Era (11509).
 
 ## Install
 
-Copy the `RegenShow` folder into `World of Warcraft/Interface/AddOns/`. If the client says it is out of date, tick **Load out of date AddOns** on the character-select AddOns screen.
+Copy the `RegenShow` folder into `World of Warcraft/_forever_/Interface/AddOns/` and restart the game. If it still shows as incompatible, run `/run print(select(4, GetBuildInfo()))` in game and put that number on the `## Interface:` line of `RegenShow_Forever.toc`.
 
 ## Use
 
