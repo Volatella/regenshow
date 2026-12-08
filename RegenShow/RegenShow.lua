@@ -10,7 +10,7 @@ local FONT = "Fonts\\FRIZQT__.TTF"
 local POLL = 0.1 -- seconds between samples
 
 local defaults = {
-    mode = "raw",       -- "raw" or "percent"
+    mode = "percent",   -- "percent" (of max) or "raw" points
     per = 1,            -- show rate per N seconds (1 = per sec, 2 = per tick, 5 = per 5)
     window = 10,        -- seconds of history to average over
     scale = 1.0,
@@ -317,7 +317,7 @@ end
 local function Help()
     Print("commands:")
     Print("  /regen lock | unlock  - lock / unlock the frame")
-    Print("  /regen raw | percent  - show raw points or % of max")
+    Print("  /regen percent | raw  - show % of max (default) or raw points")
     Print("  /regen per <1|2|5>    - rate per second, per 2s tick or per 5s")
     Print("  /regen scale <0.3-4>  - overall size (or shift+scroll)")
     Print("  /regen icon <8-64>    - icon size")
@@ -403,6 +403,11 @@ loader:SetScript("OnEvent", function(self, e, a1)
         db = RegenShowDB
         for k, v in pairs(defaults) do
             if db[k] == nil then db[k] = v end
+        end
+        -- 1.3.0: percent of max became the default; switch existing installs once
+        if not db.percentDefault then
+            db.mode = "percent"
+            db.percentDefault = true
         end
         CreateDisplay()
         SLASH_REGENSHOW1 = "/regen"

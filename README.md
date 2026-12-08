@@ -1,6 +1,6 @@
 # RegenShow
 
-A small World of Warcraft addon that shows how fast your **health** and **mana** are regenerating right now, as raw points or as a percent of your max. It sits in a small frame with icons that you can drag anywhere on screen.
+A small World of Warcraft addon that shows how fast your **health** and **mana** are regenerating right now, as a percent of your max (the default) or as raw points. It sits in a small frame with icons that you can drag anywhere on screen.
 
 Built for **WoW Forever** (interface 16001, `RegenShow_Forever.toc`); the plain `RegenShow.toc` also lists Classic Era (11509).
 
@@ -12,13 +12,13 @@ Copy the `RegenShow` folder into `World of Warcraft/_forever_/Interface/AddOns/`
 
 - **Left-drag** to move it.
 - **Shift + mouse wheel** to resize it.
-- **Right-click** to switch between raw and percent.
+- **Right-click** to switch between percent and raw.
 - Shows `full` when that resource is already at max.
 
 | Command | What it does |
 |---|---|
 | `/regen lock` / `unlock` | Lock or unlock the frame (no dragging or resizing while locked) |
-| `/regen raw` / `percent` | Show points per second or % of max per second |
+| `/regen percent` / `raw` | Show % of max per second (default) or points per second |
 | `/regen per 1\|2\|5` | Rate per second, per 2s regen tick, or per 5s (like "mp5") |
 | `/regen scale 0.3-4` | Overall size |
 | `/regen icon 8-64` | Icon size in pixels |
